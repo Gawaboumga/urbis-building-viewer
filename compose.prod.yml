@@ -69,6 +69,24 @@ services:
       - "3000"
     restart: always
 
+  nace:
+    <<: [*common]
+    build:
+      context: .
+      dockerfile: nace/Dockerfile.prod
+    container_name: urbis_nace
+    expose:
+      - "8050"
+    environment:
+      - ENTERPRISE_DB_PATH=/data/enterprise_data.duckdb
+      - URL_BASE_PATHNAME=/nace/
+    volumes:
+      # Read-only bind mount. Run the --rebuild step on the host first and
+      # make sure the .duckdb.wal file is checkpointed away, otherwise the
+      # read-only handle cannot replay it.
+      - ./data/enterprise_data.duckdb:/data/enterprise_data.duckdb:ro
+    restart: always
+
   certbot:
     <<: [*common]
     image: certbot/certbot

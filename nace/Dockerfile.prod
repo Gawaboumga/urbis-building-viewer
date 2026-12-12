@@ -1,0 +1,29 @@
+FROM python:3.14-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY nace/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY nace/ploty.py /app/ploty.py
+
+RUN useradd --create-home --uid 10001 appuser
+USER appuser
+
+EXPOSE 8050
+
+# NOTE: no --preload. Each worker must open its own DuckDB handle; a handle
+# inherited through fork() is not safe to share.
+CMD ["gunicorn", \
+     "--bind", "0.0.0.0:8050", \
+     "--workers", "2", \
+     "--threads", "4", \
+     "--worker-class", "gthread", \
+     "--timeout", "120", \
+     "--graceful-timeout", "30", \
+     "--access-logfile", "-", \
+     "--error-logfile", "-", \
+     "ploty:server"]

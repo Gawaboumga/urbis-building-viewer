@@ -1,0 +1,7 @@
+dash
+dash-mantine-components
+duckdb
+gunicorn
+numpy
+pandas
+plotly

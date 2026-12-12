@@ -83,6 +83,7 @@ services:
     environment:
       - ENTERPRISE_DB_PATH=/data/enterprise_data.duckdb
       - URL_BASE_PATHNAME=/nace/
+      - REACT_VERSION=19.2.4
     volumes:
       # Read-only bind mount. Run the --rebuild step on the host first and
       # make sure the .duckdb.wal file is checkpointed away, otherwise the

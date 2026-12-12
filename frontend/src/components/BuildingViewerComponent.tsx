@@ -1,63 +1,58 @@
-import { useEffect, useMemo, useRef, forwardRef, useImperativeHandle } from 'react';
-import { BuildingViewer } from './BuildingViewer';
-import type { GeometryExportFormat } from './BuildingViewer';
-
-
-interface BuildingViewerProps {
-  buildingSolids?: any[];     // preferred
-  buildingSolid?: any;        // legacy single-solid prop
-}
+import { useEffect, useEffectEvent, useImperativeHandle, useRef, type Ref } from 'react';
+import {
+  BuildingViewer, type GeometryExportFormat, type SelectedFace, type ViewerTool,
+} from '../viewer/BuildingViewer';
+import type { MeasurementState } from '../viewer/MeasureTool';
+import type { LoadedSolid } from '../types';
 
 export interface BuildingViewerHandle {
-  clearSelectedFaces: () => void;
-  downloadAllGeometries: (format: GeometryExportFormat) => void;
+  clearSelection: () => void;
+  clearMeasurement: () => void;
+  undoMeasurement: () => void;
+  closeMeasurement: () => void;
+  fitView: () => void;
+  exportGeometry: (format: GeometryExportFormat) => Promise<void>;
 }
 
-function asArray<T>(x: T | T[] | undefined | null): T[] {
-  if (!x) return [];
-  return Array.isArray(x) ? x : [x];
+interface Props {
+  ref?: Ref<BuildingViewerHandle>;
+  solids: readonly LoadedSolid[];
+  tool: ViewerTool;
+  onSelectionChange: (faces: SelectedFace[]) => void;
+  onMeasurementChange: (state: MeasurementState | null) => void;
 }
 
-const BuildingViewerComponent = forwardRef<BuildingViewerHandle, BuildingViewerProps>(
-  ({ buildingSolids, buildingSolid }, ref) => {
-    const containerRef = useRef<HTMLDivElement>(null);
-    const viewerRef = useRef<BuildingViewer | null>(null);
+export default function BuildingViewerComponent({ ref, solids, tool, onSelectionChange, onMeasurementChange }: Props) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const viewerRef = useRef<BuildingViewer | null>(null);
+  const selectionChanged = useEffectEvent((faces: SelectedFace[]) => onSelectionChange(faces));
+  const measurementChanged = useEffectEvent((state: MeasurementState | null) => onMeasurementChange(state));
 
-    // Normalize to an array
-    const solids = useMemo(() => {
-      return buildingSolids?.length ? buildingSolids : asArray(buildingSolid);
-    }, [buildingSolids, buildingSolid]);
-
-    useImperativeHandle(ref, () => ({
-      clearSelectedFaces: () => {
-        viewerRef.current?.clearSelectedFaces();
-      },
-      downloadAllGeometries: (format) => {
-        viewerRef.current?.downloadAllGeometries(format);
-      }
-    }));
-
-    useEffect(() => {
-      viewerRef.current?.destroy();
+  useEffect(() => {
+    if (!containerRef.current || solids.length === 0) return;
+    const viewer = new BuildingViewer(containerRef.current, solids, {
+      onSelectionChange: faces => selectionChanged(faces),
+      onMeasurementChange: state => measurementChanged(state),
+    });
+    viewerRef.current = viewer;
+    return () => {
+      viewer.destroy();
       viewerRef.current = null;
+    };
+  }, [solids]);
 
-      if (containerRef.current && solids.length > 0) {
-        viewerRef.current = new BuildingViewer(containerRef.current, solids);
-      }
+  useEffect(() => {
+    viewerRef.current?.setTool(tool);
+  }, [tool, solids]);
 
-      return () => {
-        viewerRef.current?.destroy();
-        viewerRef.current = null;
-      };
-    }, [solids]);
+  useImperativeHandle(ref, () => ({
+    clearSelection: () => viewerRef.current?.clearSelection(),
+    clearMeasurement: () => viewerRef.current?.clearMeasurement(),
+    undoMeasurement: () => viewerRef.current?.undoMeasurement(),
+    closeMeasurement: () => viewerRef.current?.closeMeasurement(),
+    fitView: () => viewerRef.current?.fitView(),
+    exportGeometry: async format => { await viewerRef.current?.exportGeometry(format); },
+  }), []);
 
-    return (
-      <div
-        ref={containerRef}
-        style={{ width: '100%', height: '500px', border: '1px solid #ccc' }}
-      />
-    );
-  }
-);
-
-export default BuildingViewerComponent;
+  return <div ref={containerRef} className="viewer-canvas" />;
+}

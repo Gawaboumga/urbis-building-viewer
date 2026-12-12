@@ -1,4 +1,5 @@
 fastapi[standard]
 geoalchemy2[shapely]
+httpx2
 pyproj
 sqlalchemy[postgresql-asyncpg]

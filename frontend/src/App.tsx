@@ -1,27 +1,27 @@
-import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+import AppHeader from './components/AppHeader';
+import FooterLegal from './components/FooterLegal';
 import About from './pages/About';
 import BuildingPage from './pages/BuildingPage';
 import MapPage from './pages/MapPage';
 import ShadowPage from './pages/ShadowPage';
-import FooterLegal from './components/FooterLegal';
 
-const App: React.FC = () => {
+export default function App() {
   return (
-    <>
-      <Router>
-        <Routes>
-          <Route path="/" element={<MapPage />} />
-          <Route path="/about" element={<About />} />
-          <Route path="/building/:buildingSolidIds" element={<BuildingPage />} />
-          <Route path="/shadow" element={<ShadowPage />} />
-          <Route path="*" element={<Navigate to="/" />} />
-        </Routes>
-      </Router>
-
-      <FooterLegal />
-    </>
+    <BrowserRouter>
+      <div className="app-shell">
+        <AppHeader />
+        <main className="app-main">
+          <Routes>
+            <Route path="/" element={<MapPage />} />
+            <Route path="/about" element={<About />} />
+            <Route path="/building/:buildingSolidIds" element={<BuildingPage />} />
+            <Route path="/shadow" element={<ShadowPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </main>
+        <FooterLegal />
+      </div>
+    </BrowserRouter>
   );
-};
-
-export default App;
+}

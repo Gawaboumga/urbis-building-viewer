@@ -1,18 +1,23 @@
+import logging
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import delete, text, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.constants import LAMBERT_72_SRID
 from app.core.database import async_engine
 from app.core.deps import get_db
 from app.core.models import (
-    Address, AddressTMP, Building, BuildingTMP, CadastralParcel, CadastralParcelTMP, \
-    Municipality, MunicipalityTMP, Street, StreetTMP, \
+    Address, AddressTMP, Building, BuildingTMP, CadastralParcel, CadastralParcelTMP,
+    Municipality, MunicipalityTMP, Street, StreetTMP,
     BuildingFace, BuildingFaceTMP, BuildingSolid, BuildingSolidTMP,
-    ForbiddenArea, ForbiddenAreaTMP
+    ForbiddenArea, ForbiddenAreaTMP,
 )
+from app.enums.construction_kind import ConstructionKind
 from app.parsers import forbidden_areas, urbis_parcel_and_building, urbis_3d_construction
 from app.utils import fully_qualified_table_name, bulk_insert, IndexDescription, IndexType, get_index_columns, get_index_name, get_index_type, project_to_ground
-from fastapi import APIRouter, Depends
-from sqlalchemy import delete, text
-from sqlalchemy.ext.asyncio import AsyncSession
 
+log = logging.getLogger(__name__)
 
 api_router = APIRouter(prefix='')
 
@@ -27,9 +32,8 @@ async def load_parcel_and_building(db: AsyncSession = Depends(get_db)):
         BuildingTMP: Building,
         CadastralParcelTMP: CadastralParcel,
         MunicipalityTMP: Municipality,
-        StreetTMP: Street
+        StreetTMP: Street,
     }
-
     await _create_tables(async_engine, tmp_table_associations)
 
     counters = {}
@@ -44,49 +48,27 @@ async def load_parcel_and_building(db: AsyncSession = Depends(get_db)):
 
     associated_indexes = {
         AddressTMP: [
-            IndexDescription(
-                columns=[AddressTMP.address_id],
-                index_type=IndexType.BTREE
-            ),
-            IndexDescription(
-                columns=[AddressTMP.street_id],
-                index_type=IndexType.BTREE
-            ),
-            IndexDescription(
-                columns=[AddressTMP.l08],
-                index_type=IndexType.GIST
-            ),
+            IndexDescription(columns=[AddressTMP.address_id], index_type=IndexType.BTREE),
+            IndexDescription(columns=[AddressTMP.street_id], index_type=IndexType.BTREE),
+            IndexDescription(columns=[AddressTMP.l08], index_type=IndexType.GIST),
         ],
         BuildingTMP: [
-            IndexDescription(
-                columns=[BuildingTMP.building_id],
-                index_type=IndexType.BTREE
-            ),
-            IndexDescription(
-                columns=[BuildingTMP.geometry],
-                index_type=IndexType.GIST
-            ),
+            IndexDescription(columns=[BuildingTMP.building_id], index_type=IndexType.BTREE),
+            IndexDescription(columns=[BuildingTMP.geometry], index_type=IndexType.GIST),
         ],
         CadastralParcelTMP: [
-            IndexDescription(
-                columns=[CadastralParcelTMP.cadastral_parcel_id],
-                index_type=IndexType.BTREE
-            ),
-            IndexDescription(
-                columns=[CadastralParcelTMP.geometry],
-                index_type=IndexType.GIST
-            ),
+            IndexDescription(columns=[CadastralParcelTMP.cadastral_parcel_id], index_type=IndexType.BTREE),
+            IndexDescription(columns=[CadastralParcelTMP.geometry], index_type=IndexType.GIST),
         ],
     }
-
     await _create_indexes(async_engine, associated_indexes)
     await _replace_tables(async_engine, tmp_table_associations, associated_indexes)
-
     return counters
 
 
 @api_router.post('/load/3d_construction')
 async def load_3d_construction(db: AsyncSession = Depends(get_db)):
+    """Loads buildings AND engineering works (WorkEngineering) faces/solids."""
     conn = await db.connection()
     raw_conn = await conn.get_raw_connection()
 
@@ -95,63 +77,56 @@ async def load_3d_construction(db: AsyncSession = Depends(get_db)):
         BuildingSolidTMP: BuildingSolid,
         ForbiddenAreaTMP: ForbiddenArea,
     }
-
     await _create_tables(async_engine, tmp_table_associations)
 
-    forbidden_areas_polygons = forbidden_areas.read_forbidden_areas_polygons(destination_srid=LAMBERT_72_SRID)
+    forbidden_polygons = forbidden_areas.read_forbidden_areas_polygons(destination_srid=LAMBERT_72_SRID)
 
-    building_solids: dict[int, BuildingSolid] = {}
-    building_face_count = await bulk_insert(BuildingFaceTMP, raw_conn, urbis_3d_construction.read_building_faces(building_solids))
-    building_solid_count = await bulk_insert(BuildingSolidTMP, raw_conn, building_solids.values())
-    forbidden_area_count = await bulk_insert(ForbiddenAreaTMP, raw_conn, [ForbiddenAreaTMP(
-        id=i,
-        geometry=geometry
-    ) for i, geometry in enumerate(forbidden_areas_polygons)])
+    solids: dict[urbis_3d_construction.SolidKey, BuildingSolid] = {}
+    face_count = await bulk_insert(BuildingFaceTMP, raw_conn, urbis_3d_construction.read_faces(solids))
+    solid_count = await bulk_insert(BuildingSolidTMP, raw_conn, solids.values())
+    await bulk_insert(ForbiddenAreaTMP, raw_conn, [
+        ForbiddenAreaTMP(id=i, geometry=geometry) for i, geometry in enumerate(forbidden_polygons)
+    ])
 
-    to_remove: set[int] = set()
-    for building_solid_id, building_solid in building_solids.items():
-        try:
-            ground_projected = project_to_ground(building_solid.geometry)
-            matches = [p for p in forbidden_areas_polygons if ground_projected.intersects(p)]
-            if len(matches) > 0:
-                to_remove.add(building_solid_id)
-        except:
+    to_remove: list[urbis_3d_construction.SolidKey] = []
+    for key, solid in solids.items():
+        if solid.geometry is None:
             continue
+        try:
+            ground = project_to_ground(solid.geometry)
+        except Exception:
+            log.exception('Cannot project solid %s', key)
+            continue
+        if any(ground.intersects(p) for p in forbidden_polygons):
+            to_remove.append(key)
 
-    async with async_engine.begin() as conn:
-        await conn.execute(
-            delete(BuildingSolidTMP).where(
-                BuildingSolidTMP.building_solid_id.in_(to_remove)
-            )
-        )
-        await conn.execute(
-            delete(BuildingFaceTMP).where(
-                BuildingFaceTMP.building_solid_id.in_(to_remove)
-            )
-        )
+    if to_remove:
+        keys = [(int(kind), solid_id) for kind, solid_id in to_remove]
+        async with async_engine.begin() as conn:
+            await conn.execute(delete(BuildingSolidTMP).where(
+                tuple_(BuildingSolidTMP.kind, BuildingSolidTMP.building_solid_id).in_(keys)))
+            await conn.execute(delete(BuildingFaceTMP).where(
+                tuple_(BuildingFaceTMP.kind, BuildingFaceTMP.building_solid_id).in_(keys)))
 
     associated_indexes = {
         BuildingFaceTMP: [
-            IndexDescription(
-                columns=[BuildingFaceTMP.building_solid_id],
-                index_type=IndexType.BTREE
-            ),
+            IndexDescription(columns=[BuildingFaceTMP.kind, BuildingFaceTMP.building_solid_id], index_type=IndexType.BTREE),
         ],
         BuildingSolidTMP: [
-            IndexDescription(
-                columns=[BuildingSolidTMP.geometry],
-                index_type=IndexType.GIST
-            ),
-        ]
+            IndexDescription(columns=[BuildingSolidTMP.geometry], index_type=IndexType.GIST),
+        ],
     }
-
     await _create_indexes(async_engine, associated_indexes)
     await _replace_tables(async_engine, tmp_table_associations, associated_indexes)
 
+    per_kind = {kind.slug: sum(1 for k, _ in solids if k == kind) for kind in ConstructionKind}
     return {
-        'building_face': building_face_count,
-        'building_solid': building_solid_count
+        'building_face': face_count,
+        'building_solid': solid_count,
+        'solids_per_kind': per_kind,
+        'removed_in_forbidden_areas': len(to_remove),
     }
+
 
 async def _create_tables(async_engine, tmp_table_associations: dict):
     async with async_engine.begin() as conn:
@@ -159,6 +134,7 @@ async def _create_tables(async_engine, tmp_table_associations: dict):
             table = tmp_table.__table__
             await conn.run_sync(lambda sync_conn: table.drop(sync_conn, checkfirst=True))
             await conn.run_sync(lambda sync_conn: table.create(sync_conn, checkfirst=True))
+
 
 async def _create_indexes(async_engine, associated_indexes: dict):
     async with async_engine.begin() as conn:
@@ -168,10 +144,11 @@ async def _create_indexes(async_engine, associated_indexes: dict):
                 selected_columns = get_index_columns(index_description.columns)
                 await conn.execute(text(f'CREATE INDEX "{index_name}" ON {fully_qualified_table_name(table_tmp)} {get_index_type(index_description.index_type)} ({selected_columns});'))
 
+
 async def _replace_tables(async_engine, tmp_table_associations: dict, associated_indexes: dict):
     async with async_engine.begin() as conn:
         for tmp_table, table in tmp_table_associations.items():
-            await conn.execute(text(f'DROP TABLE {fully_qualified_table_name(table)}'))
+            await conn.execute(text(f'DROP TABLE IF EXISTS {fully_qualified_table_name(table)}'))
             await conn.execute(text(f'ALTER TABLE {fully_qualified_table_name(tmp_table)} RENAME TO "{table.__tablename__}"'))
             for index_description in associated_indexes.get(tmp_table, []):
                 tmp_index_name = get_index_name(tmp_table, index_description.columns)

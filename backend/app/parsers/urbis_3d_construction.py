@@ -1,79 +1,155 @@
+"""Reads UrbIS 3D faces (buildings + engineering works) from the GeoPackage.
+
+Face layers are discovered from `gpkg_contents` instead of being hard-coded, because the
+engineering-work layer and its solid-id column are named differently from the building ones.
+"""
+import logging
+from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import cache
+
+from geoalchemy2 import Geometry, load_spatialite_gpkg
+from shapely import wkb
+from sqlalchemy import Date, Integer, String, create_engine, select, text
+from sqlalchemy.event import listen
+from sqlalchemy.orm import DeclarativeBase, Session, mapped_column
+
 from app.core.models import BuildingFace, BuildingSolid
 from app.core.settings import Settings
 from app.enums.building_face_type import BuildingFaceType
-from app.enums.inspire_base_uri import InspireBaseURI
-from sqlalchemy import create_engine, select, Date, Integer, String
-from sqlalchemy.event import listen
-from sqlalchemy.orm import Session, DeclarativeBase, Mapped, mapped_column
-from geoalchemy2 import Geometry, load_spatialite_gpkg
-from shapely import wkb
+from app.enums.construction_kind import ConstructionKind
 
+log = logging.getLogger(__name__)
 
 engine = create_engine(f"gpkg:///{Settings.URBIS_3D_CONSTRUCTION_GEO_PACKAGE_PATH}", echo=False)
 listen(engine, "connect", load_spatialite_gpkg)
 
+SolidKey = tuple[ConstructionKind, int]
+
 
 class Base(DeclarativeBase):
     pass
-class GPKGBuildingFace(Base):
-    __tablename__ = "BuildingFaces"
-
-    id: Mapped[int] = mapped_column("id", Integer, primary_key=True, autoincrement=True, nullable=False)
-
-    geometry: Mapped[str] = mapped_column("geom", Geometry("MULTIPOLYGON"))
-
-    inspire_id: Mapped[str | None] = mapped_column("INSPIRE_ID", String(88))
-    building_solid_id: Mapped[str | None] = mapped_column("BUSOLID_ID", String(88))
-    type: Mapped[str | None] = mapped_column("TYPE", String(50))
-    details_level: Mapped[int | None] = mapped_column("DETAILSLEVEL", Integer)
-    begin_life: Mapped[str | None] = mapped_column("BEGINLIFE", Date)
-    end_life: Mapped[str | None] = mapped_column("ENDLIFE", Date)
 
 
-def read_building_faces(building_solid_map: dict[int, BuildingSolid]):
-    i = 0
-    with Session(engine) as session:
-        stmt = select(GPKGBuildingFace)
-        results = session.execute(stmt).yield_per(1000).scalars()
+@dataclass(frozen=True)
+class FaceLayer:
+    kind: ConstructionKind
+    table: str
+    pk_column: str
+    geometry_column: str
+    solid_column: str
+    # Optional attribute columns (actual names in the layer, or None when absent)
+    inspire_column: str | None
+    type_column: str | None
+    details_column: str | None
+    begin_column: str | None
+    end_column: str | None
 
-        for gpkg_building_face in results:
-            building_solid = read_building_solid(building_solid_map, gpkg_building_face.building_solid_id)
 
-            #if i > 10_000:
-            #    break
+def _find(columns: list[str], name: str) -> str | None:
+    return next((c for c in columns if c.upper() == name), None)
 
-            building_face = BuildingFace(
-                id=gpkg_building_face.id,
-                building_face_id=read_inspire_id(gpkg_building_face.inspire_id, InspireBaseURI.BUILDING_FACE),
-                geometry=gpkg_building_face.geometry,
-                building_solid_id=building_solid.building_solid_id,
-                type=BuildingFaceType[gpkg_building_face.type],
-                details_level=gpkg_building_face.details_level,
-                begin_validity=gpkg_building_face.begin_life,
-                end_validity=gpkg_building_face.end_life,
-            )
 
-            # If GroundSurface, set centroid on BuildingSolid
-            if building_face.type == BuildingFaceType.GROUNDSURFACE:
-                shape = wkb.loads(building_face.geometry.data)
-                building_solid_map[building_solid.building_solid_id].geometry = shape.centroid
+def discover_face_layers() -> list[FaceLayer]:
+    """Every feature table whose name ends with 'faces' (e.g. BuildingFaces, EngineeringWorkFaces)."""
+    layers: list[FaceLayer] = []
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT c.table_name, g.column_name FROM gpkg_contents c "
+            "JOIN gpkg_geometry_columns g ON g.table_name = c.table_name "
+            "WHERE c.data_type = 'features'"
+        )).all()
+        for table, geometry_column in rows:
+            if not table.lower().endswith('faces'):
+                continue
+            info = conn.exec_driver_sql(f'PRAGMA table_info("{table}")').all()
+            columns = [r[1] for r in info]
+            pk = next((r[1] for r in info if r[5]), None)
+            solid = next((c for c in columns if c.upper().endswith('SOLID_ID')), None)
+            if pk is None or solid is None:
+                log.warning('Skipping face layer %s (pk=%s, solid column=%s)', table, pk, solid)
+                continue
+            kind = ConstructionKind.ENGINEERING_WORK if 'engineering' in table.lower() else ConstructionKind.BUILDING
+            layers.append(FaceLayer(
+                kind=kind, table=table, pk_column=pk, geometry_column=geometry_column, solid_column=solid,
+                inspire_column=_find(columns, 'INSPIRE_ID'), type_column=_find(columns, 'TYPE'),
+                details_column=_find(columns, 'DETAILSLEVEL'),
+                begin_column=_find(columns, 'BEGINLIFE'), end_column=_find(columns, 'ENDLIFE'),
+            ))
+    log.info('Discovered face layers: %s', [(l.table, l.kind.slug) for l in layers])
+    return layers
 
-            yield building_face
-            i += 1
 
-def read_building_solid(building_solid_map: dict[int, BuildingSolid], building_solid_id) -> BuildingSolid:
-    building_id = read_inspire_id(building_solid_id, InspireBaseURI.BUILDING_SOLID)
-    building_solid = building_solid_map.get(building_id)
-    if building_solid is not None:
-        return building_solid
+@cache
+def _face_model(layer: FaceLayer):
+    """ORM class for a discovered layer (cached: a table can only be mapped once per Base)."""
+    attrs = {
+        '__tablename__': layer.table,
+        'id': mapped_column(layer.pk_column, Integer, primary_key=True),
+        'geometry': mapped_column(layer.geometry_column, Geometry('MULTIPOLYGON')),
+        'solid_id': mapped_column(layer.solid_column, String),
+    }
+    optional = {
+        'inspire_id': (layer.inspire_column, String), 'type': (layer.type_column, String),
+        'details_level': (layer.details_column, Integer),
+        'begin_life': (layer.begin_column, Date), 'end_life': (layer.end_column, Date),
+    }
+    for attr, (column, sa_type) in optional.items():
+        if column is not None:
+            attrs[attr] = mapped_column(column, sa_type)
+    return type(f'GPKG_{layer.table}', (Base,), attrs)
 
-    building_solid = BuildingSolid(
-        building_solid_id=building_id,
-        geometry=None
-    )
-    building_solid_map[building_id] = building_solid
-    return building_solid
 
-def read_inspire_id(uri: str, uri_base: InspireBaseURI) -> int:
-    id_part = uri.removeprefix(uri_base.value)
-    return int(id_part)
+def read_inspire_id(uri: str | None) -> int | None:
+    """'https://databrussels.be/id/buildingface/123' -> 123 (works for every INSPIRE namespace)."""
+    if not uri:
+        return None
+    tail = uri.rstrip('/').rsplit('/', 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
+def _face_type(value: str | None) -> BuildingFaceType:
+    return BuildingFaceType.__members__.get((value or '').upper(), BuildingFaceType.OTHER)
+
+
+def read_faces(solids: dict[SolidKey, BuildingSolid]) -> Iterator[BuildingFace]:
+    """Yields faces of every layer and fills `solids` with one point per solid.
+
+    The solid point is the centroid of its ground surface, or of its first face when the solid
+    has no ground surface (frequent for engineering works such as bridges).
+    """
+    grounded: set[SolidKey] = set()
+    for layer in discover_face_layers():
+        model = _face_model(layer)
+        count = 0
+        with Session(engine) as session:
+            for row in session.execute(select(model)).yield_per(1000).scalars():
+                solid_id = read_inspire_id(row.solid_id)
+                if solid_id is None:
+                    continue
+                key = (layer.kind, solid_id)
+                solid = solids.get(key)
+                if solid is None:
+                    solid = solids[key] = BuildingSolid(kind=layer.kind, building_solid_id=solid_id, geometry=None)
+
+                face_type = _face_type(getattr(row, 'type', None))
+                if row.geometry is not None and key not in grounded:
+                    is_ground = face_type == BuildingFaceType.GROUNDSURFACE
+                    if is_ground or solid.geometry is None:
+                        solid.geometry = wkb.loads(row.geometry.data).centroid
+                        if is_ground:
+                            grounded.add(key)
+
+                yield BuildingFace(
+                    kind=layer.kind,
+                    id=row.id,
+                    building_face_id=read_inspire_id(getattr(row, 'inspire_id', None)) or row.id,
+                    building_solid_id=solid_id,
+                    type=face_type,
+                    details_level=getattr(row, 'details_level', None),
+                    begin_validity=getattr(row, 'begin_life', None),
+                    end_validity=getattr(row, 'end_life', None),
+                    geometry=row.geometry,
+                )
+                count += 1
+        log.info('Read %s faces from %s (%s)', count, layer.table, layer.kind.slug)

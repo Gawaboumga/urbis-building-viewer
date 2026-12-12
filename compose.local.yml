@@ -35,6 +35,9 @@ services:
       - FORBIDDEN_AREAS_FOLDER=/data/forbidden_areas
       - URBIS_PARCEL_BUILDING_GEO_PACKAGE_PATH=/data/UrbISBuildings_04000.gpkg
       - URBIS_3D_CONSTRUCTION_GEO_PACKAGE_PATH=/data/UrbISBuildings3D_04000.gpkg
+      - URBIS_API_BASE_URL=${URBIS_API_BASE_URL:-https://geoservices.irisnet.be/geocoding}
+      - URBIS_API_MODEL=${URBIS_API_MODEL:-BeStPlus}
+      - URBIS_API_TIMEOUT=${URBIS_API_TIMEOUT:-4}
     volumes:
       - ./backend/app:/code/app
       - ./data:/data:ro

@@ -1,107 +1,73 @@
-import React from "react";
+const BASE_URL = import.meta.env.VITE_API_BASE ?? '';
 
-import "./ShadowPage.css";
-const BASE_URL = import.meta.env.VITE_API_BASE;
+const SNAPSHOTS = [
+  ['20260621T080000', '2026-06-21 08:00 UTC', 'Summer — morning'],
+  ['20260621T114036', '2026-06-21 11:40 UTC', 'Summer — midday'],
+  ['20260621T160000', '2026-06-21 16:00 UTC', 'Summer — afternoon'],
+  ['20260923T080000', '2026-09-23 08:00 UTC', 'Autumn equinox — morning'],
+  ['20260923T113506', '2026-09-23 11:35 UTC', 'Autumn equinox — midday'],
+  ['20260923T160000', '2026-09-23 16:00 UTC', 'Autumn equinox — afternoon'],
+  ['20261221T093000', '2026-12-21 09:30 UTC', 'Winter solstice — morning'],
+  ['20261221T114535', '2026-12-21 11:45 UTC', 'Winter solstice — midday'],
+  ['20261221T143000', '2026-12-21 14:30 UTC', 'Winter solstice — afternoon'],
+] as const;
 
-
-const ShadowPage: React.FC = () => {
+export default function ShadowPage() {
   return (
-    <>
-      <h1>Brussels Shadow Map Rendering</h1>
+    <article className="page">
+      <header className="page__hero">
+        <h1>Brussels Shadow Map Rendering</h1>
+        <p className="lead">
+          High-resolution shadow maps of the Brussels region, generated from detailed urban datasets
+          and solar simulation at different times of the year.
+        </p>
+      </header>
 
-      <p>
-          This page provides access to high-resolution shadow maps of the Brussels region,
-          generated using detailed urban datasets and solar simulation at different times of the year.
-      </p>
+      <section>
+        <h2>Datasets used</h2>
+        <ul className="bullets">
+          <li><strong>UrbISBuildings3D</strong> — 3D building geometries used to compute shadow casting</li>
+          <li><strong>UrbISLandCover</strong> — streets and footpaths used as projection surfaces</li>
+          <li><strong>UrbISContourLines</strong> — terrain elevation data used to improve realism</li>
+        </ul>
+      </section>
 
-      <h2>Datasets Used</h2>
+      <section>
+        <h2>Available shadow snapshots</h2>
+        <p className="notice">Each rendered image is very large (~130 MB). Download/view may be slow depending on your connection and hardware.</p>
+        <div className="snapshot-grid">
+          {SNAPSHOTS.map(([id, date, label]) => (
+            <a key={id} className="card snapshot" href={`${BASE_URL}/download/shadow-map/${id}`} download>
+              <strong>{label}</strong>
+              <span className="muted">{date}</span>
+            </a>
+          ))}
+        </div>
+      </section>
 
-      <div className="dataset">
-          <ul>
-              <li><strong>UrbISBuildings3D</strong> - 3D building geometries used to compute shadow casting</li>
-              <li><strong>UrbISLandCover</strong> - streets and footpaths used as projection surfaces</li>
-              <li><strong>UrbISContourLines</strong> - terrain elevation data used to improve realism</li>
-          </ul>
-      </div>
+      <section>
+        <h2>Geospatial data (GeoPackage)</h2>
+        <p>A <strong>GeoPackage (.gpkg)</strong> contains detailed shadow information as geospatial layers, for shadow-coverage analysis, GIS integration (QGIS, PostGIS) and further spatial computations.</p>
+        <a className="btn btn--primary" href={`${BASE_URL}/download/shadow-data`}>Download GeoPackage (~300 MB)</a>
+      </section>
 
-      <h2>Available Shadow Snapshots</h2>
-
-      <div className="note">
-          ⚠️ Each rendered image is very large (~130MB). Download/view may be slow depending on your connection and hardware.
-      </div>
-
-      <ul>
-          <li><a href={`${BASE_URL}/download/shadow-map/20260621T080000`} download>2026-06-21 08:00 UTC (Summer - Morning)</a></li>
-          <li><a href={`${BASE_URL}/download/shadow-map/20260621T114036`} download>2026-06-21 11:40 UTC (Summer - Midday)</a></li>
-          <li><a href={`${BASE_URL}/download/shadow-map/20260621T160000`} download>2026-06-21 16:00 UTC (Summer - Afternoon)</a></li>
-
-          <li><a href={`${BASE_URL}/download/shadow-map/20260923T080000`} download>2026-09-23 08:00 UTC (Autumn Equinox - Morning)</a></li>
-          <li><a href={`${BASE_URL}/download/shadow-map/20260923T113506`} download>2026-09-23 11:35 UTC (Autumn Equinox - Midday)</a></li>
-          <li><a href={`${BASE_URL}/download/shadow-map/20260923T160000`} download>2026-09-23 16:00 UTC (Autumn Equinox - Afternoon)</a></li>
-
-          <li><a href={`${BASE_URL}/download/shadow-map/20261221T093000`} download>2026-12-21 09:30 UTC (Winter Solstice - Morning)</a></li>
-          <li><a href={`${BASE_URL}/download/shadow-map/20261221T114535`} download>2026-12-21 11:45 UTC (Winter Solstice - Midday)</a></li>
-          <li><a href={`${BASE_URL}/download/shadow-map/20261221T143000`} download>2026-12-21 14:30 UTC (Winter Solstice - Afternoon)</a></li>
-      </ul>
-
-      <h2>Geospatial Data (GeoPackage)</h2>
-
-      <p>
-          In addition to raster visualisations, a <strong>GeoPackage (.gpkg)</strong> is available,
-          containing detailed shadow information as geospatial layers. This dataset allows:
-      </p>
-
-      <ul>
-          <li>Analysis of shadow coverage</li>
-          <li>Integration in GIS tools (QGIS, PostGIS)</li>
-          <li>Further spatial computations</li>
-      </ul>
-
-
-      <p>
-        <a href={`${BASE_URL}/download/shadow-data`}>
-          Download GeoPackage (~300MB)
-        </a>
-      </p>
-
-      <h2>Notes</h2>
-      <ul>
+      <section>
+        <h2>Notes</h2>
+        <ul className="bullets">
           <li>All timestamps are expressed in <strong>UTC</strong>.</li>
           <li>Rendering includes terrain influence via contour lines.</li>
           <li>Images represent projected shadows on streets and footpaths.</li>
-      </ul>
+        </ul>
+      </section>
 
-      <h2>Related Tools & Applications</h2>
-
-      <p>
-          Several online tools exist to explore sun exposure and shadows in urban environments.
-          They provide interactive and user-friendly ways to visualise sunlight conditions at a given location and time.
-      </p>
-
-      <ul>
-          <li>
-              <strong><a href="https://shademap.app/@50.85045,4.34878,15z,1781354661180t,0b,0p,0m">ShadeMap</a></strong> –
-              a web-based tool that simulates shadows from buildings, terrain, and trees anywhere
-              in the world for any chosen date and time. It dynamically updates shadow patterns and
-              is commonly used for solar analysis, architecture, and outdoor planning.
-          </li>
-
-          <li>
-              <strong><a href="https://zonnigeterrassen.com/">Zonnige Terrassen</a></strong> –
-              an application focused on finding sunny terraces. It combines sun position with
-              surrounding building data to estimate whether a place is in the sun and for how long,
-              helping users choose optimal outdoor locations.
-          </li>
-
-          <li>
-              <strong><a href="https://jveuxdusoleil.fr/#16/48.8551/2.3479">JveuxDuSoleil</a></strong> –
-              a web application that simulates urban shadows and highlights sunlit areas on a map
-              based on date, time, and building heights. It allows users to anticipate where sunlight
-              will be available in cities.
-          </li>
-      </ul>
-    </>
+      <section>
+        <h2>Related tools</h2>
+        <ul className="bullets">
+          <li><a href="https://shademap.app/@50.85045,4.34878,15z,1781354661180t,0b,0p,0m">ShadeMap</a> — simulates shadows from buildings, terrain and trees anywhere, for any date and time.</li>
+          <li><a href="https://zonnigeterrassen.com/">Zonnige Terrassen</a> — finds sunny terraces by combining sun position with surrounding buildings.</li>
+          <li><a href="https://jveuxdusoleil.fr/#16/48.8551/2.3479">JveuxDuSoleil</a> — simulates urban shadows and highlights sunlit areas on a map.</li>
+        </ul>
+      </section>
+    </article>
   );
-};
-
-export default ShadowPage;
+}

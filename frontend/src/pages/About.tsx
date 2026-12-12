@@ -1,60 +1,34 @@
-import React from "react";
+import { Link } from 'react-router';
 
-const About: React.FC = () => {
+export default function About() {
   return (
-    <>
-      <header>
-        <h1>Brussels Building Surface & Measurement Explorer</h1>
-        <p>
-          Visualize every building in Brussels, measure distances, and calculate
-          roof and facade surface areas in an intuitive web interface.
+    <article className="page">
+      <header className="page__hero">
+        <h1>Brussels Building Surface &amp; Measurement Explorer</h1>
+        <p className="lead">
+          Visualize every building and engineering work in Brussels, measure distances,
+          and calculate roof and facade surface areas in an intuitive web interface.
         </p>
+        <Link to="/" className="btn btn--primary">Open the explorer</Link>
       </header>
 
       <section aria-labelledby="features-heading">
         <h2 id="features-heading">Key features</h2>
-        <ul>
-          <li>
-            <strong>3D building visualization:</strong> Explore Brussels
-            buildings from multiple angles on an interactive map.
-          </li>
-          <li>
-            <strong>Precise measurements:</strong> Take linear measurements
-            between points on roofs, facades, and parcels.
-          </li>
-          <li>
-            <strong>Surface calculation:</strong> Instantly compute roof,
-            facade, and footprint surface areas.
-          </li>
-          <li>
-            <strong>Brussels-focused dataset:</strong> Optimized for urban
-            analysis, renovation planning, and solar potential studies in
-            Brussels.
-          </li>
-        </ul>
+        <div className="feature-grid">
+          <div className="card"><h3>3D visualization</h3><p>Explore buildings and engineering works (bridges, tunnels…) from every angle.</p></div>
+          <div className="card"><h3>Precise measurements</h3><p>Measure distances between any points — even across different constructions or to the ground.</p></div>
+          <div className="card"><h3>Surface calculation</h3><p>Instantly compute roof, facade and footprint areas, or draw your own polygon on any plane.</p></div>
+          <div className="card"><h3>Official address search</h3><p>Addresses are geocoded with the UrbIS service, with a local index as fallback.</p></div>
+        </div>
       </section>
 
       <section aria-labelledby="use-cases-heading">
         <h2 id="use-cases-heading">Use cases</h2>
         <p>
-          Architects, urban planners, energy consultants, and property owners
-          can quickly estimate roof surfaces for solar panels, facade areas for
-          insulation projects, and more—without on-site measurements.
+          Architects, urban planners, energy consultants and property owners can quickly estimate roof
+          surfaces for solar panels, facade areas for insulation projects, and more — without on-site measurements.
         </p>
       </section>
-
-      <section aria-labelledby="cta-heading">
-        <h2 id="cta-heading">Start exploring Brussels buildings</h2>
-        <p>
-          Launch the interactive map to begin measuring roofs and facades across
-          Brussels.
-        </p>
-        <a href="/" className="cta-button">
-          Open the building explorer
-        </a>
-      </section>
-    </>
+    </article>
   );
-};
-
-export default About;
+}
